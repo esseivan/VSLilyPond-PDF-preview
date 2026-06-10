@@ -1,0 +1,62 @@
+name: Build VSIX (private artifact)
+
+# Builds the extension into a .vsix and keeps it as a private GitHub artifact.
+# It never publishes to the public VS Code Marketplace or Open VSX.
+# The artifact is only downloadable by users with access to this repository.
+
+on:
+  push:
+    branches:
+      - "**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-vsix:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Cache node_modules
+        id: cache-node-modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            **/node_modules
+          key: ${{ runner.os }}-node20-${{ hashFiles('**/package-lock.json') }}
+
+      - name: Install dependencies
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+        run: npm install
+
+      - name: Read package info
+        id: pkg
+        run: |
+          echo "name=$(jq -r '.name' package.json)" >> "$GITHUB_OUTPUT"
+          echo "version=$(jq -r '.version' package.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Package VSIX
+        # Install vsce with --ignore-scripts (its native keytar dep is only
+        # needed for publishing, not packaging) and invoke the JS entry via
+        # node so it does not depend on the bin exec bit. vsce package runs the
+        # vscode:prepublish compile step itself; no display server is required.
+        run: |
+          npm install -g --ignore-scripts @vscode/vsce@2.15.0
+          node "$(npm root -g)/@vscode/vsce/vsce" package \
+            -o "${{ steps.pkg.outputs.name }}-${{ steps.pkg.outputs.version }}-${{ github.sha }}.vsix"
+
+      - name: Upload VSIX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pkg.outputs.name }}-${{ steps.pkg.outputs.version }}-vsix
+          path: "*.vsix"
+          if-no-files-found: error
+          retention-days: 90
